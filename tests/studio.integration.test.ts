@@ -181,3 +181,58 @@ test('FFmpeg draft render composes the captured motion layer over the real sourc
   assert.equal(metadata.height, 960);
   assert.ok(metadata.hasAudio);
 });
+
+test('writeSubtitleFiles excludes cut words and centers split-screen subtitles', () => {
+  const project: any = {
+    id: 'proj-sub-test',
+    slug: 'sub-test',
+    mode: 'split_screen_clips',
+    transcript: [
+      { id: 'w1', word: 'Salut', start: 0.0, end: 0.4, confidence: 1, isCut: false },
+      { id: 'w2', word: 'euh', start: 0.4, end: 0.7, confidence: 1, isCut: true },
+      { id: 'w3', word: 'monde', start: 0.7, end: 1.1, confidence: 1, isCut: false }
+    ]
+  };
+  engine.writeSubtitleFiles(project);
+  const srt = fs.readFileSync(path.join(storage.PROJECTS_DIR, 'proj-sub-test', 'subtitles.srt'), 'utf-8');
+  const ass = fs.readFileSync(path.join(storage.PROJECTS_DIR, 'proj-sub-test', 'subtitles.ass'), 'utf-8');
+  assert.ok(srt.includes('Salut monde'));
+  assert.ok(!srt.includes('euh'));
+  assert.ok(ass.includes(',790,'));
+  storage.deleteProject('proj-sub-test');
+});
+
+test('deleteProject removes project directory, matching renders and jobs', () => {
+  const project: any = {
+    id: 'proj-cleanup-test',
+    slug: 'cleanup-test',
+    title: 'Cleanup',
+    mode: 'faceless_explainer',
+    platform: 'instagram',
+    status: 'draft',
+    duration: 10,
+    fps: 30,
+    resolution: { width: 1080, height: 1920 },
+    currentVersion: 'v1',
+    versions: [],
+    transcript: [],
+    motionTrack: [],
+    layoutTrack: [],
+    sfxTrack: [],
+    musicTrack: { trackName: '', volume: 0.15, ducking: true },
+    feedbacks: [],
+    motionComponents: {},
+    contactSheet: [],
+    styleProfile: { name: 't', fontFamily: 'Inter', accentColor: '#000', textColor: '#fff', cardBg: '#111', captionsPosition: 'bottom', visualBeatsTarget: 10 }
+  };
+  storage.saveProject(project);
+  fs.mkdirSync(storage.RENDERS_DIR, { recursive: true });
+  fs.mkdirSync(storage.JOBS_DIR, { recursive: true });
+  const renderFile = path.join(storage.RENDERS_DIR, 'cleanup-test_v1.mp4');
+  const jobFile = path.join(storage.JOBS_DIR, 'job-cleanup-1.json');
+  fs.writeFileSync(renderFile, 'dummy');
+  fs.writeFileSync(jobFile, JSON.stringify({ id: 'job-cleanup-1', projectId: 'proj-cleanup-test' }));
+  assert.equal(storage.deleteProject('proj-cleanup-test'), true);
+  assert.equal(fs.existsSync(renderFile), false);
+  assert.equal(fs.existsSync(jobFile), false);
+});

@@ -13,6 +13,8 @@ interface PlaybackControlsProps {
   onSeek: (seconds: number) => void;
   playbackSpeed: number;
   onChangeSpeed: (speed: number) => void;
+  activeTool?: 'normal' | 'draw' | 'inspect';
+  onChangeTool?: (tool: 'normal' | 'draw' | 'inspect') => void;
 }
 
 export const PlaybackControls: React.FC<PlaybackControlsProps> = ({
@@ -23,6 +25,8 @@ export const PlaybackControls: React.FC<PlaybackControlsProps> = ({
   onSeek,
   playbackSpeed,
   onChangeSpeed,
+  activeTool = 'normal',
+  onChangeTool,
 }) => {
   const formatTimecode = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -78,8 +82,26 @@ export const PlaybackControls: React.FC<PlaybackControlsProps> = ({
         </div>
       </div>
 
-      {/* Right: Quick Draw P, Speed 1x/2x, Volume */}
+      {/* Right: Quick Draw, Inspect, Speed 1x/2x, Volume */}
       <div className="flex items-center gap-2">
+        {onChangeTool && (
+          <div className="flex items-center bg-zinc-900 rounded-lg p-0.5 border border-zinc-800 mr-1">
+            <button
+              onClick={() => onChangeTool(activeTool === 'draw' ? 'normal' : 'draw')}
+              className={`p-1 rounded transition ${activeTool === 'draw' ? 'bg-orange-500 text-black' : 'text-zinc-400 hover:text-white'}`}
+              title="Dessiner une annotation sur la frame"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => onChangeTool(activeTool === 'inspect' ? 'normal' : 'inspect')}
+              className={`p-1 rounded transition ${activeTool === 'inspect' ? 'bg-orange-500 text-black' : 'text-zinc-400 hover:text-white'}`}
+              title="Inspecter un élément de la scène"
+            >
+              <MousePointer className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* Speed button (1x / 1.5x / 2x) */}
         <button
           onClick={() => onChangeSpeed(playbackSpeed === 1 ? 1.5 : playbackSpeed === 1.5 ? 2 : 1)}

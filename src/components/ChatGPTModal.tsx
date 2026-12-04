@@ -5,16 +5,20 @@ import {
   HelpCircle, Code2, Server, Cpu, ShieldCheck
 } from 'lucide-react';
 
+import { studioFetch } from '../App';
+
 interface ChatGPTModalProps {
   isOpen: boolean;
   onClose: () => void;
   serverUrl: string;
+  projectId?: string;
 }
 
 export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
   isOpen,
   onClose,
   serverUrl,
+  projectId = '<project_id>',
 }) => {
   const [activeTab, setActiveTab] = useState<'chatgpt_action' | 'mcp_client' | 'tool_runner' | 'architecture'>('chatgpt_action');
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -31,7 +35,7 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
 
   if (!isOpen) return null;
 
-  const publicSharedUrl = 'https://ais-pre-eacgacwlcnlnaupvxvzucq-79011270395.europe-west2.run.app';
+  const publicSharedUrl = serverUrl;
   const openApiUrl = `${serverUrl}/api/openapi.json`;
   const mcpSseUrl = `${serverUrl}/api/mcp/sse`;
   const mcpPostUrl = `${serverUrl}/api/mcp`;
@@ -44,7 +48,7 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
 
   const handleCopyRawOpenApiJson = async () => {
     try {
-      const res = await fetch('/api/openapi.json');
+      const res = await studioFetch('/api/openapi.json');
       const data = await res.json();
       await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
       setCopiedRawJson(true);
@@ -59,13 +63,13 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
     list_source_videos: '{}',
     download_source_video: '{\n  "url": "https://example.com/interview.mp4",\n  "filename": "interview-take05.mp4"\n}',
     create_short_project: '{\n  "slug": "short-ia-test",\n  "title": "Short Démo 100% IA",\n  "mode": "split_screen_clips",\n  "platform": "instagram"\n}',
-    transcribe_short: '{\n  "project_id": "proj-1",\n  "language": "fr"\n}',
-    read_short_transcript: '{\n  "project_id": "proj-1"\n}',
-    prepare_short: '{\n  "project_id": "proj-1",\n  "cut_silences": true\n}',
+    transcribe_short: `{\n  "project_id": "${projectId}",\n  "language": "fr"\n}`,
+    read_short_transcript: `{\n  "project_id": "${projectId}"\n}`,
+    prepare_short: `{\n  "project_id": "${projectId}",\n  "cut_silences": true\n}`,
     write_motion_component: '{\n  "component_name": "counter_boost",\n  "code": "window.setT = function(t) { document.getElementById(\'c\').innerText = Math.round(t*100); };",\n  "description": "Compteur numérique rapide"\n}',
-    render_short: '{\n  "project_id": "proj-1",\n  "quality": "draft",\n  "fps": 30\n}',
-    make_reference_contact_sheet: '{\n  "project_id": "proj-1"\n}',
-    get_short_outputs: '{\n  "project_id": "proj-1"\n}',
+    render_short: `{\n  "project_id": "${projectId}",\n  "quality": "draft",\n  "fps": 30\n}`,
+    make_reference_contact_sheet: `{\n  "project_id": "${projectId}"\n}`,
+    get_short_outputs: `{\n  "project_id": "${projectId}"\n}`,
     save_style_profile: '{\n  "name": "Melvyn Dark High-Contrast",\n  "accent_color": "#FF6B00"\n}'
   };
 
@@ -89,7 +93,7 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
         throw new Error(`JSON invalide dans les arguments : ${e.message}`);
       }
 
-      const res = await fetch('/api/studio/execute-tool', {
+      const res = await studioFetch('/api/studio/execute-tool', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ toolName: selectedTool, args: parsedArgs })
@@ -109,7 +113,7 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
   };
 
   const sampleCustomGptPrompt = `Tu es le réalisateur et monteur en chef de Video Agent Studio VF.
-Tu disposes d'un studio de production vidéo local connecté via des Actions / MCP (15 commandes exposées).
+Tu disposes d'un studio de production vidéo local connecté via des Actions / MCP (22 commandes exposées).
 
 Règles de travail :
 1. Tu vérifies l'état du studio avec \`studio_status\` et listes les vidéos sources avec \`list_source_videos\`.
@@ -149,7 +153,7 @@ Règles de travail :
                 </span>
               </div>
               <p className="text-xs text-zinc-400">
-                Pilotez le moteur de montage, les 15 commandes et les animations directement depuis ChatGPT.
+                Pilotez le moteur de montage, les 22 commandes et les animations directement depuis ChatGPT.
               </p>
             </div>
           </div>
@@ -292,13 +296,13 @@ Règles de travail :
                   <div className="p-3 rounded-lg bg-zinc-900/60 border border-zinc-800 space-y-1">
                     <span className="font-bold text-white block">Étape B : Coller le Schéma</span>
                     <p className="text-zinc-400 text-[11px]">
-                      En bas dans <em>Actions</em>, cliquez sur <em>Create new action</em> et collez le JSON brut dans la grande boîte <em>Schema</em>.
+                      Dans <em>Actions</em>, collez le JSON brut dans <em>Schema</em>, puis dans <em>Authentication</em> choisissez <strong>API Key → Bearer</strong> et collez la clé de <code>.studio-api-key</code>.
                     </p>
                   </div>
                   <div className="p-3 rounded-lg bg-zinc-900/60 border border-zinc-800 space-y-1">
-                    <span className="font-bold text-white block">Étape C : 15 Outils Reconnus</span>
+                    <span className="font-bold text-white block">Étape C : 22 Outils Reconnus</span>
                     <p className="text-zinc-400 text-[11px]">
-                      ChatGPT valide immédiatement les 15 actions (studio_status, create_short, transcribe, render...).
+                      ChatGPT valide immédiatement les 22 actions (studio_status, create_short, transcribe, render...).
                     </p>
                   </div>
                 </div>
@@ -350,7 +354,7 @@ Règles de travail :
                     Configuration Model Context Protocol (MCP)
                   </span>
                   <p className="text-zinc-300 leading-relaxed">
-                    Ce serveur expose les 15 commandes selon la spécification officielle MCP d'Anthropic / OpenAI (via Server-Sent Events sur <code>/api/mcp/sse</code> et JSON-RPC 2.0 sur <code>/api/mcp</code>).
+                    Ce serveur expose les 22 commandes selon la spécification officielle MCP d'Anthropic / OpenAI (via Server-Sent Events sur <code>/api/mcp/sse</code> et JSON-RPC 2.0 sur <code>/api/mcp</code>).
                   </p>
                 </div>
               </div>
@@ -398,7 +402,7 @@ Règles de travail :
           {activeTab === 'tool_runner' && (
             <div className="space-y-4">
               <div className="text-xs text-zinc-400 leading-relaxed">
-                Testez en direct n'importe laquelle des <strong>15 commandes du studio</strong> pour vérifier que le serveur répond instantanément et constater la structure de données retournée.
+                Testez en direct n'importe laquelle des <strong>22 commandes du studio</strong> pour vérifier que le serveur répond instantanément et constater la structure de données retournée.
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

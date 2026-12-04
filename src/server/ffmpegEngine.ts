@@ -107,18 +107,22 @@ export function getAvailableTakes(): SourceVideo[] {
         extractThumbnail(fullPath, thumbPath, 1.0);
       }
 
-      const info = probeVideo(fullPath);
-      videos.push({
-        id: `take-${path.parse(f).name}`,
-        name: f,
-        duration: info.duration,
-        resolution: info.resolution,
-        sizeMb: info.sizeMb,
-        recordedAt: fs.statSync(fullPath).mtime.toISOString().split('T')[0],
-        url: `/takes/${f}`,
-        thumbnailUrl: fs.existsSync(thumbPath) ? `/takes/${thumbName}` : '',
-        path: fullPath
-      });
+      try {
+        const info = probeVideo(fullPath);
+        videos.push({
+          id: `take-${path.parse(f).name}`,
+          name: f,
+          duration: info.duration,
+          resolution: info.resolution,
+          sizeMb: info.sizeMb,
+          recordedAt: fs.statSync(fullPath).mtime.toISOString().split('T')[0],
+          url: `/takes/${encodeURIComponent(f)}`,
+          thumbnailUrl: fs.existsSync(thumbPath) ? `/takes/${encodeURIComponent(thumbName)}` : '',
+          path: fullPath
+        });
+      } catch (err: any) {
+        console.warn(`[getAvailableTakes] Fichier ignoré (${f}): ${err?.message || err}`);
+      }
     }
   }
 
@@ -489,6 +493,20 @@ export async function extractAudioAndTranscribe(
   }
 
   fs.writeFileSync(path.join(projectDir, 'transcript.json'), JSON.stringify(words, null, 2), 'utf-8');
+  project.transcript = words;
+  writeSubtitleFiles(project);
+  return words;
+}
+
+export function writeSubtitleFiles(project: ShortProject) {
+  const projectDir = path.join(PROJECTS_DIR, project.id);
+  fs.mkdirSync(projectDir, { recursive: true });
+  const activeWords = (project.transcript || []).filter(w => !w.isCut);
+  if (activeWords.length === 0) {
+    fs.rmSync(path.join(projectDir, 'subtitles.srt'), { force: true });
+    fs.rmSync(path.join(projectDir, 'subtitles.ass'), { force: true });
+    return;
+  }
   const formatSrtTime = (sec: number) => {
     const h = Math.floor(sec / 3600).toString().padStart(2, '0');
     const m = Math.floor((sec % 3600) / 60).toString().padStart(2, '0');
@@ -498,8 +516,8 @@ export async function extractAudioAndTranscribe(
   };
   let srt = '';
   const chunkSize = 4;
-  for (let i = 0; i < words.length; i += chunkSize) {
-    const cue = words.slice(i, i + chunkSize);
+  for (let i = 0; i < activeWords.length; i += chunkSize) {
+    const cue = activeWords.slice(i, i + chunkSize);
     srt += `${Math.floor(i / chunkSize) + 1}\n${formatSrtTime(cue[0].start)} --> ${formatSrtTime(cue[cue.length - 1].end)}\n${cue.map(item => item.word).join(' ')}\n\n`;
   }
   fs.writeFileSync(path.join(projectDir, 'subtitles.srt'), srt, 'utf-8');
@@ -511,10 +529,11 @@ export async function extractAudioAndTranscribe(
     const cs = Math.floor((sec % 1) * 100).toString().padStart(2, '0');
     return `${h}:${m}:${ss}.${cs}`;
   };
-  const assHeader = `[Script Info]\nTitle: VideoAgentStudio Subtitles\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Default,Noto Sans,52,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,2,2,40,40,260,1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
+  const marginV = project.mode === 'split_screen_clips' ? 790 : 260;
+  const assHeader = `[Script Info]\nTitle: VideoAgentStudio Subtitles\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Default,Noto Sans,52,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,2,2,40,40,${marginV},1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n`;
   let assEvents = '';
-  for (let i = 0; i < words.length; i += 4) {
-    const cue = words.slice(i, i + 4);
+  for (let i = 0; i < activeWords.length; i += 4) {
+    const cue = activeWords.slice(i, i + 4);
     for (let j = 0; j < cue.length; j++) {
       const text = cue.map((item, index) => index === j
         ? `{\\c&H000088FF\\b1}${item.word}{\\c&H00FFFFFF\\b0}`
@@ -523,8 +542,6 @@ export async function extractAudioAndTranscribe(
     }
   }
   fs.writeFileSync(path.join(projectDir, 'subtitles.ass'), assHeader + assEvents, 'utf-8');
-  project.transcript = words;
-  return words;
 }
 
 export async function captureMotionComponentAsset(
@@ -562,7 +579,9 @@ export async function captureMotionComponentAsset(
   const mp4Path = path.join(COMPONENTS_DIR, `${safeName}.${ext}`);
   let browser: any;
   try {
-    browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    const launchArgs = ['--disable-dev-shm-usage'];
+    if (process.getuid?.() === 0 || process.env.CHROMIUM_NO_SANDBOX === '1') launchArgs.push('--no-sandbox', '--disable-setuid-sandbox');
+    browser = await chromium.launch({ headless: true, args: launchArgs });
     const page = await browser.newPage({
       viewport: { width, height },
       deviceScaleFactor: 1
@@ -612,7 +631,7 @@ export async function captureMotionComponentAsset(
 export function startRenderShort(
   project: ShortProject,
   version: string,
-  options: { quality?: string; fps?: number } = {}
+  options: { quality?: string; fps?: number; existingJob?: RenderJob } = {}
 ): RenderJob {
   if (!/^[a-z0-9][a-z0-9-]{0,20}$/.test(version)) throw new Error('Identifiant de version invalide.');
   if (!/^[a-z0-9][a-z0-9-]{1,48}$/.test(project.slug)) throw new Error('Slug de projet invalide.');
@@ -622,7 +641,7 @@ export function startRenderShort(
   const renderFps = Math.max(20, Math.min(30, Math.round(options.fps || project.fps || 30)));
   const renderWidth = quality === 'final' ? 1080 : 540;
   const renderHeight = quality === 'final' ? 1920 : 960;
-  const jobId = `job-render-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const jobId = options.existingJob?.id || `job-render-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const renderTag = quality === 'draft' ? `${version}_draft` : version;
   const outFileName = `${project.slug}_${renderTag}.mp4`;
   const outputMp4 = path.join(RENDERS_DIR, outFileName);
@@ -630,7 +649,7 @@ export function startRenderShort(
   const outContact = path.join(RENDERS_DIR, `${project.slug}_${renderTag}_contact.jpg`);
   const duration = Math.max(1, Math.min(Number(project.duration) || 30, 180));
 
-  const job: RenderJob = {
+  const job: RenderJob = options.existingJob || {
     id: jobId,
     projectId: project.id,
     slug: project.slug,
@@ -672,6 +691,7 @@ export function startRenderShort(
     return { path: assetPath, start, end: Math.min(end, duration) };
   });
 
+  if ((project.transcript || []).length > 0) writeSubtitleFiles(project);
   const projectDir = path.join(PROJECTS_DIR, project.id);
   const assPath = path.join(projectDir, 'subtitles.ass');
   const hasSubtitles = fs.existsSync(assPath) && fs.statSync(assPath).size > 0;
@@ -692,13 +712,14 @@ export function startRenderShort(
 
   const isSplit = project.mode === 'split_screen_clips' && Boolean(sourcePath) &&
     (project.layoutTrack || []).some(item => item.layout === 'split');
-
+  const topHeight = isSplit ? Math.floor((renderHeight * 0.58) / 2) * 2 : renderHeight;
+  const bottomHeight = renderHeight - topHeight;
   if (isSplit && sourcePath) {
     args.push('-i', sourcePath);
     nextInputIndex = 1;
-    args.push('-f', 'lavfi', '-i', `color=c=0xF4F2ED:s=${renderWidth}x${Math.round(renderHeight / 2)}:r=${renderFps}:d=${duration}`);
+    args.push('-f', 'lavfi', '-i', `color=c=0xF4F2ED:s=${renderWidth}x${topHeight}:r=${renderFps}:d=${duration}`);
     backgroundInputIndex = 1;
-    graph.push(`[0:v:0]trim=duration=${duration},setpts=PTS-STARTPTS,scale=${renderWidth}:${Math.round(renderHeight / 2)}:force_original_aspect_ratio=decrease,pad=${renderWidth}:${Math.round(renderHeight / 2)}:(ow-iw)/2:(oh-ih)/2:color=black[bottom]`);
+    graph.push(`[0:v:0]trim=duration=${duration},setpts=PTS-STARTPTS,scale=${renderWidth}:${bottomHeight}:force_original_aspect_ratio=decrease,pad=${renderWidth}:${bottomHeight}:(ow-iw)/2:(oh-ih)/2:color=black[bottom]`);
     graph.push(`[${backgroundInputIndex}:v]null[top0]`);
     baseLabel = 'top0';
     audioInputIndex = probeVideo(sourcePath).hasAudio ? 0 : null;
@@ -733,7 +754,7 @@ export function startRenderShort(
     args.push('-stream_loop', '-1', '-i', overlay.path);
     const overlayLabel = `motion${index}`;
     const mixedLabel = `mix${index}`;
-    graph.push(`[${inputIndex}:v]scale=${renderWidth}:${isSplit ? Math.round(renderHeight / 2) : renderHeight}:force_original_aspect_ratio=decrease,pad=${renderWidth}:${isSplit ? Math.round(renderHeight / 2) : renderHeight}:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba[${overlayLabel}]`);
+    graph.push(`[${inputIndex}:v]scale=${renderWidth}:${topHeight}:force_original_aspect_ratio=decrease,pad=${renderWidth}:${topHeight}:(ow-iw)/2:(oh-ih)/2:color=0x00000000,format=rgba[${overlayLabel}]`);
     graph.push(`[${currentLabel}][${overlayLabel}]overlay=0:0:format=auto:enable='between(t,${overlay.start.toFixed(3)},${overlay.end.toFixed(3)})'[${mixedLabel}]`);
     currentLabel = mixedLabel;
   });

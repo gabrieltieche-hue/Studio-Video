@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 REPO_URL="https://github.com/gabrieltieche-hue/Studio-Video.git"
-BRANCH="production-hardening"
+BRANCH="main"
 APP_DIR="${STUDIO_APP_DIR:-$HOME/Studio-Video}"
 PORT="${PORT:-3000}"
 LOCAL_URL="http://127.0.0.1:${PORT}"

@@ -12,6 +12,8 @@ interface Player916Props {
   isPlaying: boolean;
   onPause: () => void;
   onAddFeedbackWithSnapshot: (time: number, text: string, elementTag?: string, snapshot?: string) => void;
+  activeTool?: 'normal' | 'draw' | 'inspect';
+  onChangeTool?: (tool: 'normal' | 'draw' | 'inspect') => void;
 }
 
 export const Player916: React.FC<Player916Props> = ({
@@ -20,8 +22,18 @@ export const Player916: React.FC<Player916Props> = ({
   isPlaying,
   onPause,
   onAddFeedbackWithSnapshot,
+  activeTool: controlledTool,
+  onChangeTool,
 }) => {
-  const [activeTool, setActiveTool] = useState<'normal' | 'draw' | 'inspect'>('normal');
+  const [localTool, setLocalTool] = useState<'normal' | 'draw' | 'inspect'>('normal');
+  const activeTool = controlledTool ?? localTool;
+  const setActiveTool = (next: 'normal' | 'draw' | 'inspect') => {
+    setLocalTool(next);
+    onChangeTool?.(next);
+  };
+  const currentVersionObj = (project.versions || []).find(v => v.version === project.currentVersion);
+  const renderedMp4Url = currentVersionObj?.outputMp4 || null;
+  const [preferRendered, setPreferRendered] = useState(true);
 
   const [drawColor, setDrawColor] = useState('#FF6B00');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -42,9 +54,8 @@ export const Player916: React.FC<Player916Props> = ({
     instruction: string;
   } | null>(null);
 
-  const isVideoSource = project.speakerVideoUrl?.includes('.mp4') ||
-                        project.speakerVideoUrl?.includes('.webm') ||
-                        project.speakerVideoUrl?.startsWith('blob:');
+  const activeVideoUrl = (preferRendered && renderedMp4Url) ? renderedMp4Url : project.speakerVideoUrl;
+  const isVideoSource = Boolean(activeVideoUrl && (activeVideoUrl.includes('.mp4') || activeVideoUrl.includes('.webm') || activeVideoUrl.includes('.mov') || activeVideoUrl.startsWith('blob:')));
 
   useEffect(() => {
     if (videoElemRef.current && isVideoSource) {
@@ -323,7 +334,7 @@ export const Player916: React.FC<Player916Props> = ({
               {isVideoSource ? (
                 <video
                   ref={videoElemRef}
-                  src={project.speakerVideoUrl}
+                  src={activeVideoUrl}
                   playsInline
                   muted
                   className="w-full h-full object-cover"

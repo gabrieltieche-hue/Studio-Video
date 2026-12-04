@@ -223,7 +223,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             {/* Date footer */}
             <div className="flex items-center justify-between text-[10px] text-zinc-600 font-mono pt-1 border-t border-zinc-800/60">
-              <span>{fb.author || 'Melvyn'}</span>
+              <span>{fb.author || 'Créateur'}</span>
               <span>{fb.createdAt}</span>
             </div>
           </div>

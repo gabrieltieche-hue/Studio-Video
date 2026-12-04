@@ -42,6 +42,7 @@ export interface RenderVersion {
   duration: number;
   fps: number;
   notes: string;
+  outputMp4?: string;
   platform?: string;
 }
 

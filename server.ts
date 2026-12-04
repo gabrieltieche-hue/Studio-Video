@@ -1,8 +1,8 @@
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
-import { timingSafeEqual } from 'crypto';
+import { randomBytes, timingSafeEqual } from 'crypto';
 import { spawnSync } from 'child_process';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'url';
@@ -37,7 +37,8 @@ import {
   extractAudioAndTranscribe,
   captureMotionComponentAsset,
   getJob,
-  saveJob
+  saveJob,
+  type RenderJob
 } from './src/server/ffmpegEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -71,6 +72,31 @@ app.use((req, res, next) => {
 
 app.get('/healthz', (_req, res) => res.json({ status: 'ok' }));
 
+const mediaTokens = new Map<string, { path: string; expiresAt: number }>();
+function issueMediaToken(relPath: string): string {
+  const now = Date.now();
+  for (const [k, v] of mediaTokens.entries()) {
+    if (v.expiresAt <= now) mediaTokens.delete(k);
+  }
+  const token = randomBytes(18).toString('hex');
+  mediaTokens.set(token, { path: relPath, expiresAt: now + 10 * 60 * 1000 });
+  return token;
+}
+
+function getPublicBaseUrl(): string {
+  return (process.env.PUBLIC_APP_URL || process.env.APP_URL || '').replace(/\/$/, '');
+}
+
+const asyncHandler = (fn: (req: Request, res: Response) => Promise<any>) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res)).catch((err: any) => {
+      const message = err?.message || 'Erreur serveur inattendue.';
+      const status = /introuvable|absent/i.test(message) ? 404 : 400;
+      if (!res.headersSent) res.status(status).json({ error: message });
+      else next(err);
+    });
+  };
+
 app.use((req, res, next) => {
   const publicPaths = new Set(['/healthz', '/openapi.json', '/api/openapi.json', '/.well-known/openapi.json']);
   const protectedPath = req.path.startsWith('/api/') || req.path === '/mcp' ||
@@ -78,6 +104,13 @@ app.use((req, res, next) => {
     req.path.startsWith('/takes/') || req.path.startsWith('/renders/') ||
     req.path.startsWith('/storage/');
   if (!production || !protectedPath || publicPaths.has(req.path)) return next();
+  const qToken = typeof req.query.media_token === 'string' ? req.query.media_token : '';
+  if (qToken && req.path.startsWith('/renders/')) {
+    const entry = mediaTokens.get(qToken);
+    if (entry && entry.expiresAt > Date.now() && entry.path === req.path) {
+      return next();
+    }
+  }
 
   const expected = process.env.STUDIO_API_KEY || '';
   if (expected.length < 32) {
@@ -169,6 +202,17 @@ window.setT = function(t) {
 };`
   }
 };
+
+function ensureStarterMotionComponents() {
+  fs.mkdirSync(COMPONENTS_DIR, { recursive: true });
+  for (const comp of Object.values(initialMotionComponents)) {
+    const file = path.join(COMPONENTS_DIR, `${comp.name}.html`);
+    if (!fs.existsSync(file)) {
+      fs.writeFileSync(file, comp.code, 'utf-8');
+    }
+  }
+}
+ensureStarterMotionComponents();
 
 const MCP_TOOLS = [
   {
@@ -265,14 +309,15 @@ const MCP_TOOLS = [
   },
   {
     name: 'write_motion_component',
-    description: 'Créer ou mettre à jour un composant d\'animation HTML/SVG/Canvas piloté par window.setT(t)',
+    description: 'Créer ou mettre à jour un composant d\'animation HTML complet (<!doctype html>...) piloté par window.setT(t)',
     inputSchema: {
       type: 'object',
       properties: {
         component_name: { type: 'string', description: 'Nom du composant (ex: rocket_launch, chart_bar)' },
-        code: { type: 'string', description: 'Code JS/HTML/Canvas contenant window.setT = function(t) { ... }' },
+        code: { type: 'string', description: 'Document HTML complet (<!doctype html>...) incluant les éléments DOM et window.setT = function(t) { ... }' },
         description: { type: 'string', description: 'Ce que l\'animation représente' },
-        has_alpha: { type: 'boolean', default: true }
+        has_alpha: { type: 'boolean', default: true },
+        project_id: { type: 'string', description: 'Optionnel : ID ou slug du projet cible' }
       },
       required: ['component_name', 'code']
     }
@@ -589,6 +634,7 @@ async function executeToolCall(toolName: string, args: any) {
         feedbacks: [],
         motionComponents: {},
         contactSheet: [],
+        ...(typeof args.script === 'string' && args.script.trim() ? { editSpec: { script: args.script.trim().slice(0, 15000) } } : {}),
         styleProfile: {
           name: 'Default Editorial',
           fontFamily: 'Inter, sans-serif',
@@ -631,20 +677,6 @@ async function executeToolCall(toolName: string, args: any) {
         jobId, status: 'completed', wordsCount: words.length,
         language: args.language || 'fr', timingSource: 'whisper.cpp -ml 1',
         message: `Transcription réellement exécutée par whisper.cpp : ${words.length} mots horodatés.`
-      };
-    }
-
-    case 'transcribe_short': {
-      const proj = getProject(args.project_id);
-      if (!proj) throw new Error(`Projet "${args.project_id}" introuvable.`);
-      saveProject(proj);
-      const jobId = `job-transcribe-${Date.now()}`;
-      return {
-        jobId,
-        status: 'completed',
-        wordsCount: proj.transcript.length,
-        language: args.language || 'fr',
-        message: 'Transcription Whisper mot-à-mot terminée avec succès et sauvegardée sur disque.'
       };
     }
 
@@ -716,9 +748,12 @@ async function executeToolCall(toolName: string, args: any) {
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{1,40}$/.test(componentName)) throw new Error('Nom de composant invalide.');
       const rawCode = String(args.code || '');
       if (!rawCode.includes('window.setT')) throw new Error('Le composant doit exposer window.setT(t).');
+      const hasHtmlTags = /<[a-z][\s\S]*>/i.test(rawCode);
       const html = /<html[\s>]|<!doctype/i.test(rawCode)
         ? rawCode
-        : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}*{box-sizing:border-box}</style></head><body>${rawCode.includes('<body') ? rawCode : ''}<script>${rawCode.includes('<body') ? '' : rawCode}</script></body></html>`;
+        : hasHtmlTags
+          ? `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}*{box-sizing:border-box}</style></head><body>${rawCode}</body></html>`
+          : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;color:#fff}*{box-sizing:border-box}</style></head><body><div id="app"></div><div id="c"></div><script>${rawCode}</script></body></html>`;
       const id = `comp-${componentName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
       const comp: MotionComponent = {
         id, name: componentName, code: html,
@@ -728,11 +763,19 @@ async function executeToolCall(toolName: string, args: any) {
       };
       fs.mkdirSync(COMPONENTS_DIR, { recursive: true });
       fs.writeFileSync(path.join(COMPONENTS_DIR, `${componentName}.html`), html, 'utf-8');
-      const all = getAllProjects();
-      all.forEach(project => {
-        project.motionComponents[id] = comp;
-        saveProject(project);
-      });
+      if (args.project_id) {
+        const target = getProject(String(args.project_id));
+        if (!target) throw new Error(`Projet "${args.project_id}" introuvable.`);
+        target.motionComponents = target.motionComponents || {};
+        target.motionComponents[id] = comp;
+        saveProject(target);
+      } else {
+        const all = getAllProjects();
+        all.filter(p => p.motionComponents?.[id] || (p.motionTrack || []).some(m => m.componentId === id)).forEach(project => {
+          project.motionComponents[id] = comp;
+          saveProject(project);
+        });
+      }
       return {
         success: true, componentId: id, name: comp.name,
         htmlPath: `storage/components/${componentName}.html`,
@@ -767,23 +810,58 @@ async function executeToolCall(toolName: string, args: any) {
       const activeDraft = (proj.versions || []).find(version => version.version === proj.currentVersion && version.status === 'draft');
       const nextNum = (proj.versions || []).length + 1;
       const nextV = args.version || activeDraft?.version || `v${nextNum}`;
-
+      if (!/^[a-z0-9][a-z0-9-]{0,20}$/.test(nextV)) throw new Error('Identifiant de version invalide.');
       const splitLayout = proj.mode === 'split_screen_clips' &&
         (proj.layoutTrack || []).some(item => item.layout === 'split');
-      for (const item of proj.motionTrack || []) {
-        const component = proj.motionComponents?.[item.componentId];
-        if (!component) throw new Error(`Composant manquant pour la piste de mouvement: ${item.componentId}`);
-        const duration = Math.max(0.5, Math.min(20, Number(item.end) - Number(item.start)));
-        await captureMotionComponentAsset(
-          component.name,
-          duration,
-          Math.min(30, component.fps || 30),
-          splitLayout ? '1080x960' : '1080x1920',
-          Boolean(component.hasAlpha)
-        );
+      const quality = args.quality === 'final' ? 'final' : 'draft';
+      const renderTag = quality === 'draft' ? `${nextV}_draft` : nextV;
+      const jobId = `job-render-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+      const job: RenderJob = {
+        id: jobId,
+        projectId: proj.id,
+        slug: proj.slug,
+        version: nextV,
+        status: 'processing',
+        progress: 2,
+        outputMp4: `/renders/${proj.slug}_${renderTag}.mp4`,
+        thumbnailUrl: `/renders/${proj.slug}_${renderTag}_thumb.jpg`,
+        contactSheetUrl: `/renders/${proj.slug}_${renderTag}_contact.jpg`,
+        duration: Math.max(1, Math.min(Number(proj.duration) || 30, 180)),
+        startedAt: new Date().toISOString(),
+        log: 'Préparation des captures motion et du rendu FFmpeg...'
+      };
+      saveJob(job);
+      const trackItems = proj.motionTrack || [];
+      for (const item of trackItems) {
+        if (!proj.motionComponents?.[item.componentId]) {
+          throw new Error(`Composant manquant pour la piste de mouvement: ${item.componentId}`);
+        }
       }
-
-      const job = startRenderShort(proj, nextV, { quality: args.quality, fps: args.fps });
+      void (async () => {
+        try {
+          for (let i = 0; i < trackItems.length; i++) {
+            const item = trackItems[i];
+            const component = proj.motionComponents[item.componentId];
+            const dur = Math.max(0.5, Math.min(20, Number(item.end) - Number(item.start)));
+            job.log = `Capture Chromium du composant ${component.name} (${i + 1}/${trackItems.length})...`;
+            job.progress = Math.min(25, 3 + Math.round(((i + 1) / Math.max(1, trackItems.length)) * 20));
+            saveJob(job);
+            await captureMotionComponentAsset(
+              component.name,
+              dur,
+              Math.min(30, component.fps || 30),
+              splitLayout ? '1080x960' : '1080x1920',
+              Boolean(component.hasAlpha)
+            );
+          }
+          startRenderShort(proj, nextV, { quality: args.quality, fps: args.fps, existingJob: job });
+        } catch (err: any) {
+          job.status = 'failed';
+          job.error = err?.message || 'Erreur pendant la capture ou le rendu.';
+          job.completedAt = new Date().toISOString();
+          saveJob(job);
+        }
+      })();
 
       return {
         success: true,
@@ -836,6 +914,7 @@ async function executeToolCall(toolName: string, args: any) {
           draftMp4: draftExists ? `/renders/${draftName}` : null,
           thumbnail: thumbExists ? `/renders/${thumbName}` : null,
           contactSheet: contactExists ? `/renders/${contactName}` : null,
+          contactSheetSignedUrl: contactExists ? `/renders/${contactName}?media_token=${issueMediaToken(`/renders/${contactName}`)}` : null,
           subtitlesSrt: fs.existsSync(path.join(PROJECTS_DIR, proj.id, 'subtitles.srt')) ? `/storage/projects/${proj.id}/subtitles.srt` : null
         },
         metadata: {
@@ -872,6 +951,7 @@ async function executeToolCall(toolName: string, args: any) {
         version,
         quality,
         contactSheetUrl: `/renders/${path.basename(outputPath)}`,
+        contactSheetSignedUrl: `/renders/${path.basename(outputPath)}?media_token=${issueMediaToken(`/renders/${path.basename(outputPath)}`)}`,
         outputBytes: fs.statSync(outputPath).size,
         qcPassed: false,
         message: `Planche de contact réelle du rendu ${quality}. Inspection visuelle requise; la création de la planche ne valide pas le QC.`
@@ -914,7 +994,7 @@ async function executeToolCall(toolName: string, args: any) {
       if (!proj) throw new Error(`Projet "${args.project_id}" introuvable.`);
       return {
         project: proj,
-        studioUrl: `https://ais-pre-eacgacwlcnlnaupvxvzucq-79011270395.europe-west2.run.app/?project=${proj.id}`
+        studioUrl: getPublicBaseUrl() ? `${getPublicBaseUrl()}/?project=${encodeURIComponent(proj.id)}` : `/?project=${encodeURIComponent(proj.id)}`
       };
     }
 
@@ -1150,18 +1230,20 @@ app.get(['/api/openapi.json', '/openapi.json', '/.well-known/openapi.json'], (re
     },
     servers: [
       {
-        url: serverUrl,
+        url: getPublicBaseUrl() || serverUrl,
         description: 'Serveur Actuel'
-      },
-      {
-        url: 'https://ais-pre-eacgacwlcnlnaupvxvzucq-79011270395.europe-west2.run.app',
-        description: 'Serveur Public Cloud Run (Shared App)'
-      },
-      {
-        url: 'http://localhost:3000',
-        description: 'Moteur Local ARM64 (localhost)'
       }
     ],
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'Clé locale .studio-api-key (Bearer Token)'
+        }
+      }
+    },
+    security: [{ bearerAuth: [] }],
     paths: {
       '/api/studio/status': {
         get: {
@@ -1558,7 +1640,7 @@ app.get(['/api/openapi.json', '/openapi.json', '/.well-known/openapi.json'], (re
           }
         }
       },
-      '/api/studio/videos/upload': {
+      '/api/studio/videos/import': {
         post: {
           operationId: 'upload_source_video',
           summary: 'Importer une vidéo source directement dans takes/',
@@ -1665,21 +1747,11 @@ app.get(['/api/openapi.json', '/openapi.json', '/.well-known/openapi.json'], (re
   return res.json(openApiSpec);
 });
 
-app.get('/api/studio/status', async (req: Request, res: Response) => {
-  return res.json(await executeToolCall('studio_status', {}));
-});
+app.get('/api/studio/status', asyncHandler(async (_req, res) => res.json(await executeToolCall('studio_status', {}))));
+app.get('/api/studio/videos', asyncHandler(async (_req, res) => res.json(await executeToolCall('list_source_videos', {}))));
+app.post('/api/studio/videos/download', asyncHandler(async (req, res) => res.json(await executeToolCall('download_source_video', req.body))));
 
-app.get('/api/studio/videos', async (req: Request, res: Response) => {
-  return res.json(await executeToolCall('list_source_videos', {}));
-});
 
-app.post('/api/studio/videos/download', async (req: Request, res: Response) => {
-  return res.json(await executeToolCall('download_source_video', req.body));
-});
-
-app.post('/api/studio/videos/upload', async (req: Request, res: Response) => {
-  return res.json(await executeToolCall('upload_source_video', req.body));
-});
 
 app.get('/api/studio/projects', (req: Request, res: Response) => {
   return res.json({
@@ -1772,7 +1844,7 @@ app.post('/api/studio/videos/upload',
   }
 );
 
-app.post('/api/studio/videos', async (req: Request, res: Response) => {
+app.post(['/api/studio/videos', '/api/studio/videos/import'], async (req: Request, res: Response) => {
   try {
     return res.json(await executeToolCall('upload_source_video', req.body));
   } catch (error: any) {
@@ -1780,60 +1852,62 @@ app.post('/api/studio/videos', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/studio/projects/:id/transcribe', async (req: Request, res: Response) => {
-  const result = await executeToolCall('transcribe_short', { project_id: req.params.id, ...req.body });
-  return res.json(result);
+app.post('/api/studio/projects/:id/transcribe', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('transcribe_short', { project_id: req.params.id, ...req.body }));
+}));
+app.get('/api/studio/projects/:id/transcript', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('read_short_transcript', { project_id: req.params.id }));
+}));
+app.post('/api/studio/projects/:id/prepare', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('prepare_short', { project_id: req.params.id, ...req.body }));
+}));
+app.post('/api/studio/projects/:id/spec', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('save_edit_spec', { project_id: req.params.id, edit_spec: req.body }));
+}));
+app.get('/api/studio/components', (_req, res) => {
+  const components: Record<string, MotionComponent> = { ...initialMotionComponents };
+  if (fs.existsSync(COMPONENTS_DIR)) {
+    for (const file of fs.readdirSync(COMPONENTS_DIR)) {
+      if (!file.endsWith('.html')) continue;
+      const name = file.slice(0, -5);
+      const id = `comp-${name.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
+      const code = fs.readFileSync(path.join(COMPONENTS_DIR, file), 'utf-8');
+      components[id] = {
+        id,
+        name,
+        code,
+        description: components[id]?.description || 'Composant HTML sauvegardé sur disque',
+        tRange: [0, 1],
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        hasAlpha: true
+      };
+    }
+  }
+  return res.json({ components });
 });
-
-app.get('/api/studio/projects/:id/transcript', async (req: Request, res: Response) => {
-  const result = await executeToolCall('read_short_transcript', { project_id: req.params.id });
-  return res.json(result);
-});
-
-app.post('/api/studio/projects/:id/prepare', async (req: Request, res: Response) => {
-  const result = await executeToolCall('prepare_short', { project_id: req.params.id, ...req.body });
-  return res.json(result);
-});
-
-app.post('/api/studio/projects/:id/spec', async (req: Request, res: Response) => {
-  const result = await executeToolCall('save_edit_spec', { project_id: req.params.id, edit_spec: req.body });
-  return res.json(result);
-});
-
-app.post('/api/studio/components', async (req: Request, res: Response) => {
-  const result = await executeToolCall('write_motion_component', req.body);
-  return res.json(result);
-});
-
-app.post('/api/studio/components/:id/capture', async (req: Request, res: Response) => {
-  const result = await executeToolCall('capture_motion_component', { component_name: req.params.id, ...req.body });
-  return res.json(result);
-});
-
-app.post('/api/studio/projects/:id/render', async (req: Request, res: Response) => {
-  const result = await executeToolCall('render_short', { project_id: req.params.id, ...req.body });
-  return res.json(result);
-});
-
-app.get('/api/studio/jobs/:id', async (req: Request, res: Response) => {
-  const result = await executeToolCall('job_status', { job_id: req.params.id });
-  return res.json(result);
-});
-
-app.get('/api/studio/projects/:id/outputs', async (req: Request, res: Response) => {
-  const result = await executeToolCall('get_short_outputs', { project_id: req.params.id, version: req.query.version as string });
-  return res.json(result);
-});
-
-app.post('/api/studio/projects/:id/contact-sheet', async (req: Request, res: Response) => {
-  const result = await executeToolCall('make_reference_contact_sheet', { project_id: req.params.id });
-  return res.json(result);
-});
-
-app.post('/api/studio/styles', async (req: Request, res: Response) => {
-  const result = await executeToolCall('save_style_profile', req.body);
-  return res.json(result);
-});
+app.post('/api/studio/components', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('write_motion_component', req.body));
+}));
+app.post('/api/studio/components/:id/capture', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('capture_motion_component', { component_name: req.params.id, ...req.body }));
+}));
+app.post('/api/studio/projects/:id/render', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('render_short', { project_id: req.params.id, ...req.body }));
+}));
+app.get('/api/studio/jobs/:id', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('job_status', { job_id: req.params.id }));
+}));
+app.get('/api/studio/projects/:id/outputs', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('get_short_outputs', { project_id: req.params.id, version: req.query.version as string }));
+}));
+app.post('/api/studio/projects/:id/contact-sheet', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('make_reference_contact_sheet', { project_id: req.params.id }));
+}));
+app.post('/api/studio/styles', asyncHandler(async (req, res) => {
+  return res.json(await executeToolCall('save_style_profile', req.body));
+}));
 
 app.get('/api/studio/projects/:id/feedbacks', (req: Request, res: Response) => {
   const proj = getProject(req.params.id);

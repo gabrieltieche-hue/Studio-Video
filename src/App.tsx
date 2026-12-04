@@ -16,7 +16,7 @@ import { NewProjectModal } from './components/NewProjectModal';
 import { CopyPromptModal } from './components/CopyPromptModal';
 import { ShortProject, SourceVideo, FeedbackItem } from './types/studio';
 
-async function studioFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+export async function studioFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const send = (token: string | null) => {
     const headers = new Headers(init.headers || {});
     if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -62,6 +62,8 @@ export default function App() {
   const [copyPromptModalOpen, setCopyPromptModalOpen] = useState(false);
   const [contactSheetOpen, setContactSheetOpen] = useState(false);
   const [motionEditorOpen, setMotionEditorOpen] = useState(false);
+  const [activeTool, setActiveTool] = useState<'normal' | 'draw' | 'inspect'>('normal');
+  const [diskComponents, setDiskComponents] = useState<Record<string, any>>({});
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -513,6 +515,17 @@ export default function App() {
         onChangeView={setActiveView}
         onOpenChatGPTModal={() => setChatGptModalOpen(true)}
         onOpenNewProject={() => setNewProjectModalOpen(true)}
+        onOpenContactSheet={() => setContactSheetOpen(true)}
+        onOpenMotionEditor={async () => {
+          setMotionEditorOpen(true);
+          try {
+            const res = await studioFetch('/api/studio/components');
+            if (res.ok) {
+              const data = await res.json();
+              setDiskComponents(data.components || {});
+            }
+          } catch {}
+        }}
         onOpenCopyPromptModal={() => setCopyPromptModalOpen(true)}
         onCopyPrompt={handleCopyPrompt}
         copiedPrompt={copiedPrompt}
@@ -567,7 +580,9 @@ export default function App() {
                   isPlaying={isPlaying}
                   onPause={() => setIsPlaying(false)}
                   onAddFeedbackWithSnapshot={handleAddFeedbackWithSnapshot}
-                />
+                    activeTool={activeTool}
+                    onChangeTool={setActiveTool}
+                  />
               </div>
 
               <PlaybackControls
@@ -578,7 +593,9 @@ export default function App() {
                 onSeek={handleSeek}
                 playbackSpeed={playbackSpeed}
                 onChangeSpeed={setPlaybackSpeed}
-              />
+                  activeTool={activeTool}
+                  onChangeTool={setActiveTool}
+                />
 
               {showTimeline && (
                 <MultiTrackTimeline
@@ -614,6 +631,8 @@ export default function App() {
                     isPlaying={isPlaying}
                     onPause={() => setIsPlaying(false)}
                     onAddFeedbackWithSnapshot={handleAddFeedbackWithSnapshot}
+                    activeTool={activeTool}
+                    onChangeTool={setActiveTool}
                   />
                 </div>
 
@@ -625,6 +644,8 @@ export default function App() {
                   onSeek={handleSeek}
                   playbackSpeed={playbackSpeed}
                   onChangeSpeed={setPlaybackSpeed}
+                  activeTool={activeTool}
+                  onChangeTool={setActiveTool}
                 />
 
                 <MultiTrackTimeline
@@ -761,6 +782,7 @@ export default function App() {
         isOpen={chatGptModalOpen}
         onClose={() => setChatGptModalOpen(false)}
         serverUrl={currentServerUrl}
+        projectId={selectedProject.id}
       />
 
       {/* New Project & Video Import Modal */}
@@ -789,9 +811,34 @@ export default function App() {
       <MotionEditorModal
         isOpen={motionEditorOpen}
         onClose={() => setMotionEditorOpen(false)}
-        motionComponents={selectedProject.motionComponents}
-        onSaveComponent={() => showToast('Composant sauvegardé')}
-        onCaptureComponent={() => showToast('Capture vidéo effectuée')}
+        motionComponents={{ ...diskComponents, ...(selectedProject.motionComponents || {}) }}
+        onSaveComponent={async (name, code, description) => {
+          try {
+            const res = await studioFetch('/api/studio/components', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ component_name: name, code, description, project_id: selectedProject.id })
+            });
+            if (!res.ok) throw new Error('Sauvegarde impossible');
+            showToast(`Composant "${name}" sauvegardé sur disque !`);
+            await loadProjects();
+          } catch (err: any) {
+            showToast(err?.message || 'Erreur sauvegarde composant');
+          }
+        }}
+        onCaptureComponent={async (name, resolution, fps) => {
+          try {
+            const res = await studioFetch(`/api/studio/components/${encodeURIComponent(name)}/capture`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ resolution, fps })
+            });
+            if (!res.ok) throw new Error('Capture Chromium échouée');
+            showToast(`Capture vidéo réelle de "${name}" terminée !`);
+          } catch (err: any) {
+            showToast(err?.message || 'Erreur capture composant');
+          }
+        }}
       />
 
       {/* Toast Notification */}

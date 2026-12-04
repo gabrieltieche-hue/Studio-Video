@@ -7,11 +7,11 @@ Le dépôt contient une interface React, un serveur Express, les API de projets/
 Dans Termux, entre dans Ubuntu avec `config`. Si un ancien Studio tourne encore, arrête-le avec Ctrl+C. Puis télécharge le lanceur dans un vrai fichier et exécute-le (ne pas utiliser `bash <(curl ...)`, car certains environnements Termux/proot n'ont pas `/dev/fd`) :
 
 ```bash
-curl -fL --retry 3 "https://raw.githubusercontent.com/gabrieltieche-hue/Studio-Video/production-hardening/scripts/start-studio-online.sh" -o ~/start-studio-online.sh && chmod +x ~/start-studio-online.sh && bash ~/start-studio-online.sh
+curl -fL --retry 3 "https://raw.githubusercontent.com/gabrieltieche-hue/Studio-Video/main/scripts/start-studio-online.sh" -o ~/start-studio-online.sh && chmod +x ~/start-studio-online.sh && bash ~/start-studio-online.sh
 ```
 
 Le script :
-- clone ou met à jour la branche `production-hardening` dans `~/Studio-Video` ;
+- clone ou met à jour la branche `main` dans `~/Studio-Video` ;
 - vérifie Node.js 22+, installe les dépendances et construit l'interface ;
 - installe FFmpeg si nécessaire ;
 - génère une clé d'accès locale protégée par les permissions du fichier ;

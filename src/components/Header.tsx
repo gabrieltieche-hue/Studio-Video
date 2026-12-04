@@ -4,7 +4,7 @@ import {
   Folder, Sun, Moon, MoreHorizontal, Bot,
   Sidebar, PanelLeftClose, PanelLeftOpen,
   PanelRightClose, PanelRightOpen, Video,
-  Radio, Sparkles, Layers, SlidersHorizontal, Plus
+  Radio, Sparkles, Grid3X3, Code2, Layers, SlidersHorizontal, Plus
 } from 'lucide-react';
 import { ShortProject } from '../types/studio';
 
@@ -14,6 +14,8 @@ interface HeaderProps {
   onChangeView: (view: 'studio' | 'recorder') => void;
   onOpenChatGPTModal: () => void;
   onOpenNewProject: () => void;
+  onOpenContactSheet?: () => void;
+  onOpenMotionEditor?: () => void;
   onOpenCopyPromptModal: () => void;
   onCopyPrompt: () => void;
   copiedPrompt: boolean;
@@ -35,6 +37,8 @@ export const Header: React.FC<HeaderProps> = ({
   onChangeView,
   onOpenChatGPTModal,
   onOpenNewProject,
+  onOpenContactSheet,
+  onOpenMotionEditor,
   onOpenCopyPromptModal,
   onCopyPrompt,
   copiedPrompt,
@@ -207,7 +211,27 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* "Chat" Pill Button from Top-Right of Melvyn's UI */}
+        {onOpenContactSheet && (
+          <button
+            onClick={onOpenContactSheet}
+            className="hidden sm:flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs font-medium transition"
+            title="Ouvrir la planche QC 12 vignettes"
+          >
+            <Grid3X3 className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden xl:inline">Planche QC</span>
+          </button>
+        )}
+        {onOpenMotionEditor && (
+          <button
+            onClick={onOpenMotionEditor}
+            className="hidden sm:flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs font-medium transition"
+            title="Éditeur de composants Motion"
+          >
+            <Code2 className="w-3.5 h-3.5 text-blue-400" />
+            <span className="hidden xl:inline">Motion</span>
+          </button>
+        )}
+        {/* "Chat" Pill Button from Top-Right */}
         <button
           onClick={onOpenChatGPTModal}
           className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-white text-xs font-semibold transition"

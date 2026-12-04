@@ -150,31 +150,37 @@ export function initStorage() {
   }
 }
 
+function writeJsonAtomic(filePath: string, data: unknown) {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf-8");
+  fs.renameSync(tmpPath, filePath);
+}
+
 export function saveProject(project: ShortProject) {
   const projectDir = path.join(PROJECTS_DIR, project.id);
   if (!fs.existsSync(projectDir)) {
     fs.mkdirSync(projectDir, { recursive: true });
   }
 
-  fs.writeFileSync(path.join(projectDir, 'project.json'), JSON.stringify(project, null, 2), 'utf-8');
+  writeJsonAtomic(path.join(projectDir, 'project.json'), project);
 
   if (project.transcript) {
-    fs.writeFileSync(path.join(projectDir, 'transcript.json'), JSON.stringify(project.transcript, null, 2), 'utf-8');
+    writeJsonAtomic(path.join(projectDir, 'transcript.json'), project.transcript);
   }
   if (project.feedbacks) {
-    fs.writeFileSync(path.join(projectDir, 'feedbacks.json'), JSON.stringify(project.feedbacks, null, 2), 'utf-8');
+    writeJsonAtomic(path.join(projectDir, 'feedbacks.json'), project.feedbacks);
   }
   if (project.versions) {
-    fs.writeFileSync(path.join(projectDir, 'versions.json'), JSON.stringify(project.versions, null, 2), 'utf-8');
+    writeJsonAtomic(path.join(projectDir, 'versions.json'), project.versions);
   }
   if (project.motionComponents) {
-    fs.writeFileSync(path.join(projectDir, 'components.json'), JSON.stringify(project.motionComponents, null, 2), 'utf-8');
+    writeJsonAtomic(path.join(projectDir, 'components.json'), project.motionComponents);
   }
   if (project.editSpec) {
-    fs.writeFileSync(path.join(projectDir, 'spec.json'), JSON.stringify(project.editSpec, null, 2), 'utf-8');
+    writeJsonAtomic(path.join(projectDir, 'spec.json'), project.editSpec);
   }
   if (project.silenceAnalysis) {
-    fs.writeFileSync(path.join(projectDir, 'silence-analysis.json'), JSON.stringify(project.silenceAnalysis, null, 2), 'utf-8');
+    writeJsonAtomic(path.join(projectDir, 'silence-analysis.json'), project.silenceAnalysis);
   }
 }
 
@@ -234,7 +240,25 @@ export function deleteProject(idOrSlug: string): boolean {
   const projectDir = path.join(PROJECTS_DIR, p.id);
   if (fs.existsSync(projectDir)) {
     fs.rmSync(projectDir, { recursive: true, force: true });
-    return true;
   }
-  return false;
+  if (fs.existsSync(RENDERS_DIR)) {
+    for (const file of fs.readdirSync(RENDERS_DIR)) {
+      if (file.startsWith(`${p.slug}_`)) {
+        fs.rmSync(path.join(RENDERS_DIR, file), { force: true });
+      }
+    }
+  }
+  if (fs.existsSync(JOBS_DIR)) {
+    for (const file of fs.readdirSync(JOBS_DIR)) {
+      if (!file.endsWith(".json")) continue;
+      const full = path.join(JOBS_DIR, file);
+      try {
+        const job = JSON.parse(fs.readFileSync(full, "utf-8"));
+        if (job?.projectId === p.id) fs.rmSync(full, { force: true });
+      } catch {
+        // ignore malformed job file
+      }
+    }
+  }
+  return true;
 }
