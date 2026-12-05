@@ -44,11 +44,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({
     'Projets': true,
-    'Pubs': false,
-    'Shorts': false,
-    '2026-10-29': false,
-    '2026-10-28': false,
-    '2026-10-27': true
+    'Rushs importés': true
   });
 
   const toggleFolder = (folderName: string) => {
@@ -302,9 +298,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <div className="space-y-1">
                 {[
                   { name: 'Rushs importés', count: sourceVideos.length },
-                  { name: 'Pubs', count: 68 },
-                  { name: 'Shorts', count: 182 },
-                  { name: '2026-10-27', count: 4 },
+                  { name: 'Instagram Reels', count: projects.filter(p => p.platform === 'instagram').length },
+                  { name: 'TikTok', count: projects.filter(p => p.platform === 'tiktok').length },
+                  { name: 'YouTube Shorts', count: projects.filter(p => p.platform === 'youtube_shorts').length },
                 ].map((f) => (
                   <div key={f.name}>
                     <button

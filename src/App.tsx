@@ -545,6 +545,7 @@ export default function App() {
         <RecorderView
           onBackToStudio={() => setActiveView('studio')}
           onOpenChatGPT={() => setChatGptModalOpen(true)}
+          onVideoUploaded={() => { void loadProjects(); showToast('Prise vidéo importée dans takes/ !'); }}
         />
       ) : (
         <>

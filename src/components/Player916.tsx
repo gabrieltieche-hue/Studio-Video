@@ -234,7 +234,14 @@ export const Player916: React.FC<Player916Props> = ({
         {/* ============================================================== */}
         {/* MODE B: SPLIT-SCREEN CLIPS (58% Top Motion + Centered Captions + 42% Bottom Video) */}
         {/* ============================================================== */}
-        {project.mode === 'split_screen_clips' ? (
+        {(preferRendered && renderedMp4Url && isVideoSource) ? (
+          <div className="relative w-full h-full bg-black flex items-center justify-center">
+            <video ref={videoElemRef} src={activeVideoUrl} className="w-full h-full object-contain" playsInline muted />
+            {project.speakerVideoUrl && (
+              <button onClick={(e) => { e.stopPropagation(); setPreferRendered(false); }} className="absolute top-2 right-2 z-20 px-2 py-0.5 rounded bg-black/75 border border-zinc-700 text-[9px] font-mono text-zinc-200 hover:bg-black">Voir Rush</button>
+            )}
+          </div>
+        ) : project.mode === 'split_screen_clips' ? (
           <>
             {/* TOP HALF: 58% Animated Infographics, Cards, Badges */}
             <div className="h-[58%] w-full bg-[#131316] p-2.5 flex flex-col justify-between relative overflow-hidden border-b border-zinc-800/80">
@@ -248,60 +255,46 @@ export const Player916: React.FC<Player916Props> = ({
               </div>
 
               {/* Dynamic Animated Motion Content */}
-              <div className="flex-1 flex flex-col items-center justify-center z-10 py-1">
-                {currentTime < 18 ? (
-                  <div className="relative w-full flex items-center justify-center gap-1.5 py-1">
-                    <div className="w-18 bg-zinc-900 border border-zinc-700/80 rounded-xl p-1.5 shadow-xl rotate-[-8deg] flex flex-col justify-between h-24">
-                      <div className="flex items-center gap-1">
-                        <div className="w-2 h-2 rounded-full bg-orange-500" />
-                        <span className="text-[7px] text-zinc-400">@studio.leo</span>
+              <div className="flex-1 w-full flex flex-col items-center justify-center z-10 py-1 relative overflow-hidden">
+                {(() => {
+                  const comp = activeMotion ? project.motionComponents?.[activeMotion.componentId] : null;
+                  if (comp?.code) {
+                    const dur = Math.max(0.1, (activeMotion!.end - activeMotion!.start));
+                    const t = Math.max(0, Math.min(1, (currentTime - activeMotion!.start) / dur));
+                    const bridgedCode = comp.code.replace(
+                      "</body>",
+                      `<script>window.addEventListener("message",function(e){if(e.data&&typeof e.data.t==="number"&&typeof window.setT==="function"){try{window.setT(e.data.t)}catch(_){}}});</script></body>`
+                    );
+                    return (
+                      <iframe
+                        title={comp.name}
+                        sandbox="allow-scripts"
+                        srcDoc={bridgedCode}
+                        ref={(el) => {
+                          if (el?.contentWindow) {
+                            el.contentWindow.postMessage({ t }, "*");
+                          }
+                        }}
+                        className="w-full h-full border-0 bg-transparent pointer-events-none"
+                      />
+                    );
+                  }
+                  if (activeMotion) {
+                    return (
+                      <div className="px-3 py-2 rounded-xl bg-zinc-900/90 border border-blue-500/40 text-center">
+                        <span className="text-[11px] font-mono font-bold text-blue-300 block">{activeMotion.name}</span>
+                        <span className="text-[9px] text-zinc-400">{activeMotion.start.toFixed(1)}s – {activeMotion.end.toFixed(1)}s</span>
                       </div>
-                      <span className="text-[8px] font-black text-white leading-tight">
-                        Claude monte mes vidéos
-                      </span>
-                      <span className="text-[7px] font-mono text-zinc-400">▶ 1,2 M</span>
+                    );
+                  }
+                  return (
+                    <div className="px-3 py-2 rounded-xl bg-zinc-900/60 border border-zinc-800 text-center">
+                      <span className="text-[10px] font-mono text-zinc-500 block">Zone Motion (58%)</span>
+                      <span className="text-[9px] text-zinc-600">Aucune animation active à {currentTime.toFixed(1)}s</span>
                     </div>
-
-                    <div className="w-20 bg-zinc-900 border-2 border-orange-500/80 rounded-xl p-1.5 shadow-2xl z-10 flex flex-col justify-between h-26 scale-105">
-                      <div className="flex items-center gap-1">
-                        <div className="w-2 h-2 rounded-full bg-purple-500" />
-                        <span className="text-[7px] text-zinc-400">@mila.cuts</span>
-                      </div>
-                      <span className="text-[8px] font-black text-white leading-tight">
-                        J'ai viré mon monteur
-                      </span>
-                      <span className="text-[8px] font-mono text-orange-400 font-bold">▶ 860 k</span>
-                    </div>
-
-                    <div className="w-18 bg-zinc-900 border border-zinc-700/80 rounded-xl p-1.5 shadow-xl rotate-[8deg] flex flex-col justify-between h-24">
-                      <div className="flex items-center gap-1">
-                        <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                        <span className="text-[7px] text-zinc-400">@tom.ai</span>
-                      </div>
-                      <span className="text-[8px] font-black text-white leading-tight">
-                        Claude Code
-                      </span>
-                      <span className="text-[7px] font-mono text-zinc-400">▶ 2,8 M</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="w-full max-w-[190px] bg-zinc-900/95 border border-zinc-700 rounded-xl p-2 shadow-xl space-y-1">
-                    <div className="flex items-center gap-1.5 p-1 rounded-md bg-zinc-800 text-white text-[10px] font-bold">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                      <span>prompts</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 p-1 rounded-md bg-zinc-800 text-white text-[10px] font-bold">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                      <span>étapes</span>
-                    </div>
-                    <div className="flex items-center gap-1.5 p-1 rounded-md bg-orange-500/20 border border-orange-500/40 text-orange-300 text-[10px] font-bold">
-                      <CheckCircle2 className="w-3 h-3 text-orange-400 shrink-0" />
-                      <span>outils</span>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
-
               {/* Sub-Info */}
               <div className="text-[8px] font-mono text-zinc-500 text-center">
                 Infographies • 58% de l'écran

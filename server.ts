@@ -1109,111 +1109,106 @@ async function executeToolCall(toolName: string, args: any) {
   }
 }
 
-app.post(['/api/mcp', '/mcp'], async (req: Request, res: Response) => {
-  const { jsonrpc, id, method, params } = req.body;
-
+async function handleMcpJsonRpc(body: any) {
+  const { id, method, params } = body || {};
   if (method === 'initialize') {
-    return res.json({
-      jsonrpc: '2.0',
-      id,
-      result: {
-        protocolVersion: '2024-11-05',
-        capabilities: {
-          tools: {
-            listChanged: true
+    return {
+      status: 200,
+      payload: {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: {
+            tools: { listChanged: true },
+            resources: { subscribe: false, listChanged: false }
           },
-          resources: {
-            subscribe: false,
-            listChanged: false
-          }
-        },
-        serverInfo: {
-          name: 'video-agent-studio-vf',
-          version: '2.0.0'
+          serverInfo: { name: 'video-agent-studio-vf', version: '2.0.0' }
         }
       }
-    });
+    };
   }
-
   if (method === 'notifications/initialized') {
-    return res.status(200).send();
+    return { status: 200, payload: null };
   }
-
   if (method === 'tools/list') {
-    return res.json({
-      jsonrpc: '2.0',
-      id,
-      result: {
-        tools: MCP_TOOLS
-      }
-    });
+    return {
+      status: 200,
+      payload: { jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } }
+    };
   }
-
   if (method === 'tools/call') {
     const { name, arguments: args } = params || {};
     try {
       const output = await executeToolCall(name, args || {});
-      return res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(output, null, 2)
-            }
-          ]
+      return {
+        status: 200,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: JSON.stringify(output, null, 2) }] }
         }
-      });
+      };
     } catch (err: any) {
-      return res.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [
-            {
-              type: 'text',
-              text: `ERREUR : ${err.message}`
-            }
-          ],
-          isError: true
+      return {
+        status: 200,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: `ERREUR : ${err.message}` }], isError: true }
         }
-      });
+      };
     }
   }
-
   if (method === 'ping') {
-    return res.json({ jsonrpc: '2.0', id, result: {} });
+    return { status: 200, payload: { jsonrpc: '2.0', id, result: {} } };
   }
-
-  return res.json({
-    jsonrpc: '2.0',
-    id,
-    error: {
-      code: -32601,
-      message: `Méthode non implémentée: ${method}`
+  return {
+    status: 200,
+    payload: {
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Méthode non implémentée: ${method}` }
     }
-  });
+  };
+}
+
+const mcpSseSessions = new Map<string, Response>();
+
+app.post(['/api/mcp', '/mcp'], async (req: Request, res: Response) => {
+  const { status, payload } = await handleMcpJsonRpc(req.body);
+  if (payload === null) return res.status(status).send();
+  return res.status(status).json(payload);
 });
 
 app.get(['/api/mcp/sse', '/mcp/sse', '/sse'], (req: Request, res: Response) => {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
-    'Connection': 'keep-alive',
-    'Access-Control-Allow-Origin': '*'
+    'Connection': 'keep-alive'
   });
-
-  const sessionId = `mcp-session-${Date.now()}`;
+  const sessionId = `mcp-${Date.now()}-${randomBytes(6).toString('hex')}`;
+  mcpSseSessions.set(sessionId, res);
   res.write(`event: endpoint\ndata: /api/mcp/messages?sessionId=${sessionId}\n\n`);
-
+  const keepalive = setInterval(() => {
+    if (!res.writableEnded) res.write(`: keepalive\n\n`);
+  }, 25_000);
   req.on('close', () => {
-    // Session closed
+    clearInterval(keepalive);
+    mcpSseSessions.delete(sessionId);
   });
 });
 
-app.post(['/api/mcp/messages', '/mcp/messages', '/messages'], (req: Request, res: Response) => {
-  return res.json({ status: 'ok' });
+app.post(['/api/mcp/messages', '/mcp/messages', '/messages'], async (req: Request, res: Response) => {
+  const sessionId = String(req.query.sessionId || '');
+  const { payload } = await handleMcpJsonRpc(req.body);
+  if (payload !== null && sessionId && mcpSseSessions.has(sessionId)) {
+    const sseRes = mcpSseSessions.get(sessionId)!;
+    if (!sseRes.writableEnded) {
+      sseRes.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`);
+    }
+  }
+  return res.status(202).json(payload ?? { status: 'accepted' });
 });
 
 app.get(['/api/openapi.json', '/openapi.json', '/.well-known/openapi.json'], (req: Request, res: Response) => {

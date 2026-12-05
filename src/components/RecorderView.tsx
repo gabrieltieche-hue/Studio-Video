@@ -6,10 +6,12 @@ import {
   HelpCircle, Sliders, Radio, Camera, Film, Plus
 } from 'lucide-react';
 import { ScriptItem } from '../types/studio';
+import { studioFetch } from '../App';
 
 interface RecorderViewProps {
   onBackToStudio: () => void;
   onOpenChatGPT: () => void;
+  onVideoUploaded?: () => void;
 }
 
 const sampleScripts: ScriptItem[] = [
@@ -66,11 +68,19 @@ const sampleScripts: ScriptItem[] = [
 export const RecorderView: React.FC<RecorderViewProps> = ({
   onBackToStudio,
   onOpenChatGPT,
+  onVideoUploaded,
 }) => {
+  const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [devices, setDevices] = useState<{ cameras: MediaDeviceInfo[]; mics: MediaDeviceInfo[] }>({ cameras: [], mics: [] });
   const [selectedScript, setSelectedScript] = useState<ScriptItem>(sampleScripts[0]);
   const [activeLineIdx, setActiveLineIdx] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
-  const [recordSeconds, setRecordSeconds] = useState(7);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [showSettings, setShowSettings] = useState(true);
   const [cameraPiPSize, setCameraPiPSize] = useState<'normal' | 'expanded'>('normal');
 
@@ -80,11 +90,91 @@ export const RecorderView: React.FC<RecorderViewProps> = ({
   const [voiceFollow, setVoiceFollow] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+    async function initMedia() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError("Caméra/Micro non disponibles dans ce navigateur.");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        if (cancelled) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        mediaStreamRef.current = stream;
+        if (videoPreviewRef.current) videoPreviewRef.current.srcObject = stream;
+        setCameraError(null);
+        const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        if (!cancelled) {
+          setDevices({
+            cameras: list.filter(d => d.kind === 'videoinput'),
+            mics: list.filter(d => d.kind === 'audioinput'),
+          });
+        }
+      } catch (err: any) {
+        if (!cancelled) setCameraError(err?.message || "Accès caméra/micro refusé.");
+      }
+    }
+    void initMedia();
+    return () => {
+      cancelled = true;
+      mediaStreamRef.current?.getTracks().forEach(t => t.stop());
+      mediaStreamRef.current = null;
+    };
+  }, []);
+
+  const toggleRecording = () => {
+    if (isRecording) {
+      mediaRecorderRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+    const stream = mediaStreamRef.current;
+    if (!stream) {
+      setCameraError("Activez la caméra et le micro avant d'enregistrer.");
+      return;
+    }
+    recordedChunksRef.current = [];
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+      ? 'video/webm;codecs=vp8,opus'
+      : 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType });
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) recordedChunksRef.current.push(e.data);
+    };
+    recorder.onstop = async () => {
+      const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+      if (blob.size < 1024) return;
+      setUploadStatus("Envoi de la prise vers takes/...");
+      try {
+        const filename = `take-${Date.now()}.webm`;
+        const res = await studioFetch('/api/studio/videos/upload', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'video/webm',
+            'X-File-Name': encodeURIComponent(filename),
+          },
+          body: blob,
+        });
+        if (!res.ok) throw new Error("Échec de l'import de la prise.");
+        setUploadStatus(`Prise enregistrée : ${filename}`);
+        onVideoUploaded?.();
+      } catch (err: any) {
+        setUploadStatus(err?.message || "Erreur d'upload.");
+      }
+    };
+    recorder.start(500);
+    mediaRecorderRef.current = recorder;
+    setRecordSeconds(0);
+    setUploadStatus(null);
+    setIsRecording(true);
+  };
+
+  useEffect(() => {
     let timer: any;
     if (isRecording) {
-      timer = setInterval(() => {
-        setRecordSeconds(s => s + 1);
-      }, 1000);
+      timer = setInterval(() => setRecordSeconds(s => s + 1), 1000);
     }
     return () => clearInterval(timer);
   }, [isRecording]);
@@ -322,16 +412,25 @@ export const RecorderView: React.FC<RecorderViewProps> = ({
           >
             {/* Presenter Video / Avatar Simulation */}
             <div className="w-full h-full relative">
-              <img
-                src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80"
-                alt="Présentateur Caméra"
-                className="w-full h-full object-cover filter contrast-105"
-              />
+              {cameraError ? (
+                <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-zinc-900 text-zinc-400 text-[10px]">
+                  <Camera className="w-5 h-5 text-zinc-500 mb-1" />
+                  <span>{cameraError}</span>
+                </div>
+              ) : (
+                <video
+                  ref={videoPreviewRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="w-full h-full object-cover scale-x-[-1]"
+                />
+              )}
 
               {/* PiP Header Tags */}
               <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/60 backdrop-blur-sm text-[9px] font-mono text-white">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-                <span>1080p • 30 fps • MP4</span>
+                <span>{uploadStatus || (isRecording ? 'REC WebM' : 'Caméra Live')}</span>
               </div>
 
               <button
@@ -374,7 +473,7 @@ export const RecorderView: React.FC<RecorderViewProps> = ({
 
               {/* Master Record / Stop Button */}
               <button
-                onClick={() => setIsRecording(!isRecording)}
+                onClick={toggleRecording}
                 className={`flex items-center gap-2 px-6 py-2 rounded-xl text-xs font-bold transition shadow-lg ${
                   isRecording
                     ? 'bg-red-600 hover:bg-red-700 text-white shadow-red-600/30 animate-pulse'

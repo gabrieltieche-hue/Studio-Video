@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bot, Copy, Check, Terminal, ExternalLink,
   Sparkles, CheckCircle2, Play, AlertCircle,
@@ -32,6 +32,28 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
   const [isExecutingTool, setIsExecutingTool] = useState(false);
   const [toolResult, setToolResult] = useState<any>(null);
   const [toolError, setToolError] = useState<string | null>(null);
+  const [toolsCount, setToolsCount] = useState(23);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    studioFetch('/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const count = data?.result?.tools?.length;
+        if (!cancelled && typeof count === 'number' && count > 0) {
+          setToolsCount(count);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -113,7 +135,7 @@ export const ChatGPTModal: React.FC<ChatGPTModalProps> = ({
   };
 
   const sampleCustomGptPrompt = `Tu es le réalisateur et monteur en chef de Video Agent Studio VF.
-Tu disposes d'un studio de production vidéo local connecté via des Actions / MCP (22 commandes exposées).
+Tu disposes d'un studio de production vidéo local connecté via des Actions / MCP (${toolsCount} commandes exposées).
 
 Règles de travail :
 1. Tu vérifies l'état du studio avec \`studio_status\` et listes les vidéos sources avec \`list_source_videos\`.
@@ -153,7 +175,7 @@ Règles de travail :
                 </span>
               </div>
               <p className="text-xs text-zinc-400">
-                Pilotez le moteur de montage, les 22 commandes et les animations directement depuis ChatGPT.
+                Pilotez le moteur de montage, les {toolsCount} commandes et les animations directement depuis ChatGPT.
               </p>
             </div>
           </div>
@@ -300,9 +322,9 @@ Règles de travail :
                     </p>
                   </div>
                   <div className="p-3 rounded-lg bg-zinc-900/60 border border-zinc-800 space-y-1">
-                    <span className="font-bold text-white block">Étape C : 22 Outils Reconnus</span>
+                    <span className="font-bold text-white block">Étape C : {toolsCount} Outils Reconnus</span>
                     <p className="text-zinc-400 text-[11px]">
-                      ChatGPT valide immédiatement les 22 actions (studio_status, create_short, transcribe, render...).
+                      ChatGPT valide immédiatement les {toolsCount} actions (studio_status, create_short, transcribe, render...).
                     </p>
                   </div>
                 </div>
@@ -354,7 +376,7 @@ Règles de travail :
                     Configuration Model Context Protocol (MCP)
                   </span>
                   <p className="text-zinc-300 leading-relaxed">
-                    Ce serveur expose les 22 commandes selon la spécification officielle MCP d'Anthropic / OpenAI (via Server-Sent Events sur <code>/api/mcp/sse</code> et JSON-RPC 2.0 sur <code>/api/mcp</code>).
+                    Ce serveur expose les {toolsCount} commandes selon la spécification officielle MCP d'Anthropic / OpenAI (via Server-Sent Events sur <code>/api/mcp/sse</code> et JSON-RPC 2.0 sur <code>/api/mcp</code>).
                   </p>
                 </div>
               </div>
@@ -402,7 +424,7 @@ Règles de travail :
           {activeTab === 'tool_runner' && (
             <div className="space-y-4">
               <div className="text-xs text-zinc-400 leading-relaxed">
-                Testez en direct n'importe laquelle des <strong>22 commandes du studio</strong> pour vérifier que le serveur répond instantanément et constater la structure de données retournée.
+                Testez en direct n'importe laquelle des <strong>{toolsCount} commandes du studio</strong> pour vérifier que le serveur répond instantanément et constater la structure de données retournée.
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
